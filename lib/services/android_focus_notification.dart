@@ -15,7 +15,11 @@ class AndroidFocusNotification {
   );
 
   Future<void> show({required DateTime finishingAt}) async {
-    if (kIsWeb || defaultTargetPlatform != TargetPlatform.android) return;
+    if (kIsWeb ||
+        (defaultTargetPlatform != TargetPlatform.android &&
+            defaultTargetPlatform != TargetPlatform.iOS)) {
+      return;
+    }
 
     try {
       await _channel.invokeMethod<void>(
@@ -33,7 +37,11 @@ class AndroidFocusNotification {
   }
 
   Future<void> hide() async {
-    if (kIsWeb || defaultTargetPlatform != TargetPlatform.android) return;
+    if (kIsWeb ||
+        (defaultTargetPlatform != TargetPlatform.android &&
+            defaultTargetPlatform != TargetPlatform.iOS)) {
+      return;
+    }
 
     try {
       await _channel.invokeMethod<void>(

@@ -1,7 +1,10 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
-import '../data/mock_blockable_apps.dart';
 import '../models/blockable_app.dart';
+import '../services/app_block_service.dart';
+import '../services/installed_apps_service.dart';
+import '../services/ios_app_blocking_service.dart';
 import '../theme/app_colors.dart';
 import '../widgets/app_icon_badge.dart';
 import '../widgets/focus_primary_button.dart';
@@ -17,7 +20,6 @@ class BlockAppsSelectionScreen extends StatefulWidget {
 
   final String modeTitle;
   final Future<void> Function(Set<String>)? onSave;
-
   final Set<String> initialSelection;
 
   @override
@@ -27,12 +29,68 @@ class BlockAppsSelectionScreen extends StatefulWidget {
 
 class _BlockAppsSelectionScreenState extends State<BlockAppsSelectionScreen> {
   late Set<String> _selectedIds;
-  bool _saving = false;
+  var _saving = false;
+  var _iosBusy = false;
+  var _iosCount = 0;
+  var _loadingApps = !AppBlockService.isIOS;
+  var _appsError = false;
+  var _query = '';
+  List<BlockableApp> _apps = const [];
 
   @override
   void initState() {
     super.initState();
     _selectedIds = Set<String>.from(widget.initialSelection);
+    if (AppBlockService.isIOS) {
+      _loadIOSCount();
+    } else {
+      _loadInstalledApps();
+    }
+  }
+
+  Future<void> _loadInstalledApps() async {
+    try {
+      final apps = await InstalledAppsService.load();
+      if (!mounted) {
+        return;
+      }
+      setState(() {
+        _apps = apps;
+        _loadingApps = false;
+        _appsError = false;
+      });
+    } catch (_) {
+      if (!mounted) {
+        return;
+      }
+      setState(() {
+        _apps = InstalledAppsService.apps;
+        _loadingApps = false;
+        _appsError = _apps.isEmpty;
+      });
+    }
+  }
+
+  Future<void> _loadIOSCount() async {
+    try {
+      final count = await IOSAppBlockingService.selectionCount();
+      if (mounted) {
+        setState(() => _iosCount = count);
+      }
+    } catch (_) {
+      // The picker can still be used if the count is unavailable.
+    }
+  }
+
+  List<BlockableApp> get _filteredApps {
+    final query = _query.trim().toLowerCase();
+    if (query.isEmpty) {
+      return _apps;
+    }
+    return [
+      for (final app in _apps)
+        if (app.name.toLowerCase().contains(query)) app,
+    ];
   }
 
   void _toggleApp(String id) {
@@ -45,13 +103,87 @@ class _BlockAppsSelectionScreenState extends State<BlockAppsSelectionScreen> {
     });
   }
 
+  bool _areAllSelected(List<BlockableApp> apps) {
+    if (apps.isEmpty) {
+      return false;
+    }
+    for (final app in apps) {
+      if (!_selectedIds.contains(app.id)) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  void _toggleSelectAll(List<BlockableApp> apps) {
+    if (_saving || apps.isEmpty) {
+      return;
+    }
+    setState(() {
+      if (_areAllSelected(apps)) {
+        for (final app in apps) {
+          _selectedIds.remove(app.id);
+        }
+      } else {
+        for (final app in apps) {
+          _selectedIds.add(app.id);
+        }
+      }
+    });
+  }
+
+  Future<void> _selectIOSApps() async {
+    if (_iosBusy) {
+      return;
+    }
+    setState(() => _iosBusy = true);
+    try {
+      if (!await IOSAppBlockingService.isAuthorized()) {
+        await IOSAppBlockingService.requestPermission();
+      }
+      final count = await IOSAppBlockingService.selectApps();
+      if (!mounted || count == null) {
+        return;
+      }
+      setState(() => _iosCount = count);
+    } on PlatformException catch (error) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              error.message ?? 'Could not select apps. Please try again.',
+            ),
+          ),
+        );
+      }
+    } finally {
+      if (mounted) {
+        setState(() => _iosBusy = false);
+      }
+    }
+  }
+
   Future<void> _save() async {
-    if (_saving) return;
+    if (_saving) {
+      return;
+    }
+    if (AppBlockService.isIOS && _iosCount == 0) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Choose apps or categories in Screen Time first.'),
+        ),
+      );
+      return;
+    }
     setState(() => _saving = true);
-    final snapshot = Set<String>.from(_selectedIds);
+    final snapshot = AppBlockService.isIOS
+        ? <String>{IOSAppBlockingService.selectionToken}
+        : Set<String>.from(_selectedIds);
     try {
       await widget.onSave?.call(snapshot);
-      if (mounted) Navigator.of(context).pop(snapshot);
+      if (mounted) {
+        Navigator.of(context).pop(snapshot);
+      }
     } catch (_) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
@@ -61,12 +193,17 @@ class _BlockAppsSelectionScreenState extends State<BlockAppsSelectionScreen> {
         );
       }
     } finally {
-      if (mounted) setState(() => _saving = false);
+      if (mounted) {
+        setState(() => _saving = false);
+      }
     }
   }
 
   @override
   Widget build(BuildContext context) {
+    final isIOS = AppBlockService.isIOS;
+    final filteredApps = _filteredApps;
+
     return Scaffold(
       backgroundColor: AppColors.surface,
       body: SafeArea(
@@ -80,36 +217,151 @@ class _BlockAppsSelectionScreenState extends State<BlockAppsSelectionScreen> {
               Text(
                 'What do you want to pause?',
                 style: Theme.of(context).textTheme.headlineMedium?.copyWith(
-                  fontFamily: 'Georgia',
-                  fontWeight: FontWeight.w600,
-                  color: AppColors.ink,
-                  height: 1.2,
-                ),
+                      fontFamily: 'Georgia',
+                      fontWeight: FontWeight.w600,
+                      color: AppColors.ink,
+                      height: 1.2,
+                    ),
               ),
               const SizedBox(height: 8),
               Text(
-                'These apps will be blocked during ${widget.modeTitle.toLowerCase()} mode.',
-                style: Theme.of(context).textTheme.bodyLarge
-                    ?.copyWith(color: AppColors.ink.withValues(alpha: 0.65)),
+                isIOS
+                    ? 'iPhone uses Screen Time to choose the real apps and categories to pause.'
+                    : 'These apps will be blocked during ${widget.modeTitle.toLowerCase()} mode.',
+                style: Theme.of(context).textTheme.bodyLarge?.copyWith(
+                      color: AppColors.ink.withValues(alpha: 0.65),
+                    ),
               ),
               const SizedBox(height: 24),
-              Expanded(
-                child: ListView.separated(
-                  itemCount: MockBlockableApps.all.length,
-                  separatorBuilder: (_, _) => const SizedBox(height: 10),
-                  itemBuilder: (context, index) {
-                    final app = MockBlockableApps.all[index];
-                    final isSelected = _selectedIds.contains(app.id);
-                    return _AppSelectionRow(
-                      app: app,
-                      isSelected: isSelected,
-                      onTap: () {
-                        if (!_saving) _toggleApp(app.id);
-                      },
-                    );
-                  },
+              if (isIOS)
+                Expanded(
+                  child: Column(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      const Icon(
+                        Icons.phone_iphone,
+                        size: 48,
+                        color: AppColors.ink,
+                      ),
+                      const SizedBox(height: 16),
+                      Text(
+                        _iosCount == 0
+                            ? 'No apps or categories selected yet.'
+                            : '$_iosCount apps or categories selected.',
+                        textAlign: TextAlign.center,
+                        style: Theme.of(context).textTheme.titleMedium
+                            ?.copyWith(color: AppColors.ink),
+                      ),
+                      const SizedBox(height: 24),
+                      FocusPrimaryButton(
+                        label: _iosBusy
+                            ? 'Opening Screen Time...'
+                            : 'Choose apps and categories',
+                        onPressed: _iosBusy ? null : _selectIOSApps,
+                      ),
+                    ],
+                  ),
+                )
+              else
+                Expanded(
+                  child: _loadingApps
+                      ? const Center(child: CircularProgressIndicator())
+                      : _appsError
+                          ? Center(
+                              child: TextButton(
+                                onPressed: () {
+                                  setState(() {
+                                    _loadingApps = true;
+                                    _appsError = false;
+                                  });
+                                  _loadInstalledApps();
+                                },
+                                child: const Text(
+                                  'Could not load apps. Try again',
+                                ),
+                              ),
+                            )
+                          : Column(
+                              children: [
+                                TextField(
+                                  onChanged: (value) {
+                                    setState(() => _query = value);
+                                  },
+                                  textInputAction: TextInputAction.search,
+                                  decoration: InputDecoration(
+                                    hintText: 'Search apps',
+                                    prefixIcon: const Icon(Icons.search),
+                                    filled: true,
+                                    fillColor: AppColors.surfaceMuted,
+                                    border: OutlineInputBorder(
+                                      borderRadius: BorderRadius.circular(16),
+                                      borderSide: BorderSide.none,
+                                    ),
+                                    contentPadding: const EdgeInsets.symmetric(
+                                      horizontal: 16,
+                                      vertical: 12,
+                                    ),
+                                  ),
+                                ),
+                                const SizedBox(height: 4),
+                                Align(
+                                  alignment: Alignment.centerRight,
+                                  child: TextButton(
+                                    onPressed:
+                                        _saving || filteredApps.isEmpty
+                                            ? null
+                                            : () =>
+                                                _toggleSelectAll(filteredApps),
+                                    style: TextButton.styleFrom(
+                                      foregroundColor: AppColors.ink,
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 8,
+                                      ),
+                                    ),
+                                    child: Text(
+                                      _areAllSelected(filteredApps)
+                                          ? 'Deselect all'
+                                          : 'Select all',
+                                    ),
+                                  ),
+                                ),
+                                const SizedBox(height: 4),
+                                Expanded(
+                                  child: filteredApps.isEmpty
+                                      ? Center(
+                                          child: Text(
+                                            'No apps match your search.',
+                                            style: Theme.of(context)
+                                                .textTheme
+                                                .bodyLarge
+                                                ?.copyWith(
+                                                  color: AppColors.ink
+                                                      .withValues(alpha: 0.65),
+                                                ),
+                                          ),
+                                        )
+                                      : ListView.separated(
+                                          itemCount: filteredApps.length,
+                                          separatorBuilder: (_, _) =>
+                                              const SizedBox(height: 10),
+                                          itemBuilder: (context, index) {
+                                            final app = filteredApps[index];
+                                            return _AppSelectionRow(
+                                              app: app,
+                                              isSelected:
+                                                  _selectedIds.contains(app.id),
+                                              onTap: () {
+                                                if (!_saving) {
+                                                  _toggleApp(app.id);
+                                                }
+                                              },
+                                            );
+                                          },
+                                        ),
+                                ),
+                              ],
+                            ),
                 ),
-              ),
               const SizedBox(height: 16),
               FocusPrimaryButton(
                 label: _saving ? 'Saving…' : 'Save selection',
@@ -152,9 +404,9 @@ class _AppSelectionRow extends StatelessWidget {
                 child: Text(
                   app.name,
                   style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                    fontWeight: FontWeight.w500,
-                    color: AppColors.ink,
-                  ),
+                        fontWeight: FontWeight.w500,
+                        color: AppColors.ink,
+                      ),
                 ),
               ),
               _SelectionIndicator(isSelected: isSelected),

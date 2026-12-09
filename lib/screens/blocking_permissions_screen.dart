@@ -41,8 +41,19 @@ class _BlockingPermissionsScreenState extends State<BlockingPermissionsScreen>
   }
 
   Future<void> _refreshStatus() async {
-    final enabled = await AppBlockService.isAccessibilityEnabled();
-    if (!mounted) return;
+    bool enabled;
+    try {
+      enabled = await AppBlockService.isAccessibilityEnabled();
+    } on Exception catch (error) {
+      if (mounted) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text('$error')));
+      }
+      enabled = false;
+    }
+    if (!mounted) {
+      return;
+    }
     setState(() {
       _isEnabled = enabled;
       _isChecking = false;
@@ -51,6 +62,8 @@ class _BlockingPermissionsScreenState extends State<BlockingPermissionsScreen>
 
   @override
   Widget build(BuildContext context) {
+    final isIOS = AppBlockService.isIOS;
+
     return Scaffold(
       backgroundColor: AppColors.surface,
       body: SafeArea(
@@ -64,17 +77,20 @@ class _BlockingPermissionsScreenState extends State<BlockingPermissionsScreen>
               Text(
                 'Allow Rest For More to pause apps',
                 style: Theme.of(context).textTheme.headlineMedium?.copyWith(
-                  fontFamily: 'Georgia',
-                  fontWeight: FontWeight.w600,
-                  color: AppColors.ink,
-                  height: 1.2,
-                ),
+                      fontFamily: 'Georgia',
+                      fontWeight: FontWeight.w600,
+                      color: AppColors.ink,
+                      height: 1.2,
+                    ),
               ),
               const SizedBox(height: 8),
               Text(
-                'Turn on the Rest For More accessibility service so selected apps can be blocked during your session.',
-                style: Theme.of(context).textTheme.bodyLarge
-                    ?.copyWith(color: AppColors.ink.withValues(alpha: 0.65)),
+                isIOS
+                    ? 'Allow Screen Time access to pause the apps and categories you choose during your session.'
+                    : 'Turn on the Rest For More accessibility service so selected apps can be blocked during your session.',
+                style: Theme.of(context).textTheme.bodyLarge?.copyWith(
+                      color: AppColors.ink.withValues(alpha: 0.65),
+                    ),
               ),
               const SizedBox(height: 28),
               Container(
@@ -87,22 +103,39 @@ class _BlockingPermissionsScreenState extends State<BlockingPermissionsScreen>
                   _isChecking
                       ? 'Checking permission…'
                       : _isEnabled
-                      ? 'App blocking is enabled.'
-                      : 'App blocking is not enabled yet.',
+                          ? 'App blocking is enabled.'
+                          : 'App blocking is not enabled yet.',
                   style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                    color: AppColors.ink,
-                    fontWeight: FontWeight.w500,
-                  ),
+                        color: AppColors.ink,
+                        fontWeight: FontWeight.w500,
+                      ),
                 ),
               ),
-              const Spacer(),
+              if (!isIOS && !_isEnabled) ...[
+                const SizedBox(height: 20),
+                const Expanded(child: _AccessibilityGuide()),
+                const SizedBox(height: 16),
+              ] else
+                const Spacer(),
               if (!_isEnabled)
                 Padding(
                   padding: const EdgeInsets.only(bottom: 12),
                   child: FocusPrimaryButton(
-                    label: 'Open accessibility settings',
+                    label: isIOS
+                        ? 'Allow Screen Time access'
+                        : 'Open accessibility settings',
                     onPressed: () async {
-                      await AppBlockService.openAccessibilitySettings();
+                      try {
+                        await AppBlockService.openAccessibilitySettings();
+                        await _refreshStatus();
+                      } on Exception catch (error) {
+                        if (!context.mounted) {
+                          return;
+                        }
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          SnackBar(content: Text('$error')),
+                        );
+                      }
                     },
                   ),
                 ),
@@ -111,6 +144,39 @@ class _BlockingPermissionsScreenState extends State<BlockingPermissionsScreen>
                 onPressed: () => Navigator.of(context).pop(_isEnabled),
               ),
             ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _AccessibilityGuide extends StatelessWidget {
+  const _AccessibilityGuide();
+
+  @override
+  Widget build(BuildContext context) {
+    return Semantics(
+      label:
+          'Guide: open Installed apps, tap Rest for More, then turn it on.',
+      image: true,
+      child: Center(
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 360, maxHeight: 320),
+          child: DecoratedBox(
+            decoration: BoxDecoration(
+              color: const Color(0xFFF1F1F3),
+              borderRadius: BorderRadius.circular(24),
+              border: Border.all(color: AppColors.border),
+            ),
+            child: ClipRRect(
+              borderRadius: BorderRadius.circular(24),
+              child: Image.asset(
+                'assets/images/accessibility_guide.gif',
+                fit: BoxFit.contain,
+                gaplessPlayback: true,
+              ),
+            ),
           ),
         ),
       ),

@@ -24,6 +24,9 @@ class MainActivity : FlutterActivity() {
         private const val BLOCKING_CHANNEL =
             "rest_for_more/app_blocking"
 
+        private const val DEEP_LINK_CHANNEL =
+            "rest_for_more/deep_link"
+
         private const val NOTIFICATION_CHANNEL_ID =
             "focus_timer"
 
@@ -51,6 +54,10 @@ class MainActivity : FlutterActivity() {
         screenUsage = null
         super.cleanUpFlutterEngine(flutterEngine)
     }
+
+    private var deepLinkChannel: MethodChannel? = null
+
+    private var pendingDeepLink: String? = null
 
     override fun configureFlutterEngine(
         flutterEngine: FlutterEngine,
@@ -138,6 +145,10 @@ class MainActivity : FlutterActivity() {
                 )
 
             when (call.method) {
+
+                "getInstalledApps" -> {
+                    result.success(installedLauncherApps())
+                }
 
                 // Existing selected app list.
                 "setBlockedApps" -> {
@@ -321,6 +332,42 @@ class MainActivity : FlutterActivity() {
 
                 else -> result.notImplemented()
             }
+        }
+
+        MethodChannel(
+            flutterEngine.dartExecutor.binaryMessenger,
+            DEEP_LINK_CHANNEL,
+        ).also { channel ->
+            deepLinkChannel = channel
+            channel.setMethodCallHandler { call, result ->
+                if (call.method == "getInitial") {
+                    val initial = pendingDeepLink
+                        ?: deepLinkFrom(intent)
+                    pendingDeepLink = null
+                    result.success(initial)
+                } else {
+                    result.notImplemented()
+                }
+            }
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        val data = deepLinkFrom(intent) ?: return
+        val channel = deepLinkChannel
+        if (channel == null) {
+            pendingDeepLink = data
+        } else {
+            channel.invokeMethod("opened", data)
+        }
+    }
+
+    private fun deepLinkFrom(intent: Intent?): String? {
+        val data = intent?.dataString ?: return null
+        return data.takeIf {
+            it.startsWith("restformore:", ignoreCase = true)
         }
     }
 
@@ -676,6 +723,36 @@ class MainActivity : FlutterActivity() {
         getSystemService(
             NotificationManager::class.java,
         )
+
+    private fun installedLauncherApps(): List<Map<String, Any?>> {
+        val launcherIntent = Intent(Intent.ACTION_MAIN)
+            .addCategory(Intent.CATEGORY_LAUNCHER)
+        val resolved = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            packageManager.queryIntentActivities(
+                launcherIntent,
+                PackageManager.ResolveInfoFlags.of(0),
+            )
+        } else {
+            @Suppress("DEPRECATION")
+            packageManager.queryIntentActivities(launcherIntent, 0)
+        }
+
+        return resolved
+            .map { it.activityInfo.applicationInfo }
+            .distinctBy { it.packageName }
+            .filter { it.packageName != packageName }
+            .sortedBy {
+                packageManager.getApplicationLabel(it).toString().lowercase()
+            }
+            .mapNotNull { info ->
+                runCatching {
+                    hashMapOf(
+                        "packageName" to info.packageName,
+                        "name" to packageManager.getApplicationLabel(info).toString(),
+                    )
+                }.getOrNull()
+            }
+    }
 
     override fun onRequestPermissionsResult(
         requestCode: Int,

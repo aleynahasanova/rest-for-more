@@ -98,6 +98,16 @@ class _FocusModeScreenState extends State<FocusModeScreen> {
       _runAction(widget.controller.stopBlockingSession);
 
   Future<void> _openBlockedAppsManager() async {
+    if (AppBlockService.isIOS) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text(
+            'On iPhone, paused apps are managed with Screen Time. Per-app unblock is available on Android.',
+          ),
+        ),
+      );
+      return;
+    }
     final result = await Navigator.of(context).push<Map<String, DateTime>>(
       MaterialPageRoute(
         builder: (context) => SessionBlockedAppsScreen(
@@ -148,14 +158,14 @@ class _FocusModeScreenState extends State<FocusModeScreen> {
             FocusTimerStatus.ready => _FocusSetupView(
               controller: widget.controller,
               selectedApps: _selectedApps,
-              selectedCount: _selectedAppIds.length,
+              selectedCount: widget.controller.appsToPauseCount,
               onChangeApps: _openAppSelection,
               onStart: _startFocus,
             ),
             FocusTimerStatus.running ||
             FocusTimerStatus.paused => _FocusActiveView(
               controller: widget.controller,
-              pausedAppCount: _selectedAppIds.length,
+              pausedAppCount: widget.controller.appsToPauseCount,
               onPause: _pauseFocus,
               onResume: _resumeFocus,
               onStop: _stopFocus,
@@ -456,11 +466,16 @@ class _AppsToPauseCard extends StatelessWidget {
           padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 16),
           child: Row(
             children: [
-              if (selectedApps.isEmpty)
+              if (selectedApps.isEmpty && selectedCount == 0)
                 Text(
                   'No apps selected',
                   style: Theme.of(context).textTheme.bodyLarge
                       ?.copyWith(color: AppColors.ink.withValues(alpha: 0.65)),
+                )
+              else if (selectedApps.isEmpty)
+                Icon(
+                  Icons.phone_iphone,
+                  color: AppColors.ink.withValues(alpha: 0.6),
                 )
               else
                 SizedBox(
