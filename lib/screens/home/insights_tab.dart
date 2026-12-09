@@ -5,6 +5,7 @@ import '../../models/program_day.dart';
 import '../../theme/app_colors.dart';
 import '../../theme/app_typography.dart';
 import '../screen_usage_details_screen.dart';
+import '../phone_usage_insight_screen.dart';
 import 'home_widgets.dart';
 import 'programme_snapshot.dart';
 
@@ -79,6 +80,19 @@ class InsightsTab extends StatelessWidget {
               ),
             ),
           ),
+          for (final insight in PhoneUsageInsight.values) ...[
+            const SizedBox(height: 12),
+            HomeRow(
+              icon: insight.icon,
+              title: insight.title,
+              subtitle: insight.subtitle,
+              onTap: () => Navigator.of(context).push<void>(
+                MaterialPageRoute(
+                  builder: (_) => PhoneUsageInsightScreen(insight: insight),
+                ),
+              ),
+            ),
+          ],
           if (snapshot != null && snapshot.hasProgramme) ...[
             const SizedBox(height: 30),
             const HomeSectionLabel('Your programme'),

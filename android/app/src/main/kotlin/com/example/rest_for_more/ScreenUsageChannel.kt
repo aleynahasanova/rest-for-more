@@ -35,6 +35,7 @@ internal class ScreenUsageChannel(private val activity: Activity, messenger: Bin
         methods.setMethodCallHandler { call, result ->
             when (call.method) {
                 "getUsageSummary" -> readUsage(call.argument<String>("period"), result)
+                "getUsageInsights" -> readUsage("insights", result)
                 "openUsageAccessSettings" -> activity.runOnUiThread { openSettings(result) }
                 else -> result.notImplemented()
             }
@@ -111,10 +112,59 @@ internal class ScreenUsageChannel(private val activity: Activity, messenger: Bin
             val zone = ZoneId.systemDefault()
             val now = System.currentTimeMillis()
             val today = Instant.ofEpochMilli(now).atZone(zone).toLocalDate()
-            if (period == "day") {
+            if (period == "day" || period == "insights") {
                 val midnight = today.atStartOfDay(zone).toInstant().toEpochMilli()
                 val yesterday = today.minusDays(1).atStartOfDay(zone).toInstant().toEpochMilli()
                 val events = manager.queryEvents(yesterday, now)
+                if (period == "insights") {
+                    if (events == null) {
+                        result.success(null)
+                        return
+                    }
+                    val hours = LongArray(24)
+                    forEachInteractiveSession(events, midnight, now) { start, end ->
+                        var cursor = start
+                        while (cursor < end) {
+                            val local = Instant.ofEpochMilli(cursor).atZone(zone)
+                            val next = local.truncatedTo(ChronoUnit.HOURS)
+                                .plusHours(1).toInstant().toEpochMilli()
+                            val boundary = minOf(end, next)
+                            hours[local.hour] += boundary - cursor
+                            cursor = boundary
+                        }
+                    }
+                    val packages = activity.packageManager
+                    val apps = manager.queryUsageStats(UsageStatsManager.INTERVAL_DAILY, midnight, now)
+                        .orEmpty()
+                        .groupBy { it.packageName }
+                        .values
+                        .mapNotNull { entries -> entries.maxByOrNull { it.firstTimeStamp } }
+                        .asSequence()
+                        .filter { it.totalTimeInForeground > 0 && it.lastTimeUsed >= midnight }
+                        .mapNotNull { stats ->
+                            try {
+                                @Suppress("DEPRECATION")
+                                val app = packages.getApplicationInfo(stats.packageName, 0)
+                                mapOf(
+                                    "name" to packages.getApplicationLabel(app).toString(),
+                                    "total" to stats.totalTimeInForeground,
+                                )
+                            } catch (_: android.content.pm.PackageManager.NameNotFoundException) {
+                                null
+                            }
+                        }
+                        .sortedByDescending { it["total"] as Long }
+                        .toList()
+                    result.success(mapOf(
+                        "apps" to apps,
+                        "hours" to hours.toList(),
+                        "week" to trend(manager, UsageStatsManager.INTERVAL_WEEKLY,
+                            today.minusWeeks(4).atStartOfDay(zone).toInstant().toEpochMilli(), now, zone),
+                        "month" to trend(manager, UsageStatsManager.INTERVAL_MONTHLY,
+                            today.minusMonths(4).atStartOfDay(zone).toInstant().toEpochMilli(), now, zone),
+                    ))
+                    return
+                }
                 result.success(events?.let {
                     mapOf("total" to interactiveTime(it, midnight, now), "days" to 1)
                 })
@@ -150,10 +200,30 @@ internal class ScreenUsageChannel(private val activity: Activity, messenger: Bin
     }
 
     private fun interactiveTime(events: UsageEvents, midnight: Long, now: Long): Long {
+        var total = 0L
+        forEachInteractiveSession(events, midnight, now) { start, end -> total += end - start }
+        return total
+    }
+
+    private fun trend(manager: UsageStatsManager, interval: Int, start: Long, now: Long, zone: ZoneId) =
+        manager.queryEventStats(interval, start, now).orEmpty()
+            .filter { it.eventType == UsageEvents.Event.SCREEN_INTERACTIVE }
+            .sortedByDescending { it.firstTimeStamp }
+            .take(2)
+            .map {
+                val first = Instant.ofEpochMilli(it.firstTimeStamp).atZone(zone).toLocalDate()
+                val last = Instant.ofEpochMilli(it.lastTimeStamp).atZone(zone).toLocalDate()
+                val days = (ChronoUnit.DAYS.between(first, last) + 1).coerceAtLeast(1)
+                mapOf("start" to first.toString(), "end" to last.toString(),
+                    "total" to it.totalTime, "average" to it.totalTime / days)
+            }
+
+    private inline fun forEachInteractiveSession(
+        events: UsageEvents, midnight: Long, now: Long, record: (Long, Long) -> Unit,
+    ) {
         val event = UsageEvents.Event()
         var activeSince: Long? = null
         var stateKnown = false
-        var total = 0L
         while (events.hasNextEvent() && events.getNextEvent(event)) {
             val time = event.timeStamp.coerceIn(midnight, now)
             when (event.eventType) {
@@ -167,12 +237,12 @@ internal class ScreenUsageChannel(private val activity: Activity, messenger: Bin
                     if (!stateKnown && event.eventType == UsageEvents.Event.SCREEN_NON_INTERACTIVE) {
                         activeSince = midnight
                     }
-                    activeSince?.let { total += time - it }
+                    activeSince?.let { record(it, time) }
                     activeSince = null
                     stateKnown = true
                 }
             }
         }
-        return total + (activeSince?.let { now - it } ?: 0L)
+        activeSince?.let { record(it, now) }
     }
 }
