@@ -1,14 +1,13 @@
 import 'package:flutter/material.dart';
 
+import '../../components/screen_usage_card.dart';
 import '../../models/program_day.dart';
 import '../../theme/app_colors.dart';
 import '../../theme/app_typography.dart';
+import '../screen_usage_details_screen.dart';
 import 'home_widgets.dart';
 import 'programme_snapshot.dart';
 
-/// The "Insights" tab, following the wireframe: a calm empty state in a brown
-/// card, and no numbers to chase.
-///
 /// The programme progress below it is self-reported (the user marks a step as
 /// done), and it says so (App design: honest progress).
 class InsightsTab extends StatelessWidget {
@@ -16,12 +15,14 @@ class InsightsTab extends StatelessWidget {
     super.key,
     required this.programme,
     required this.onOpenOverview,
+    this.isVisible = true,
   });
 
   /// null while the programme is still loading.
   final ProgrammeSnapshot? programme;
 
   final VoidCallback onOpenOverview;
+  final bool isVisible;
 
   @override
   Widget build(BuildContext context) {
@@ -69,6 +70,15 @@ class InsightsTab extends StatelessWidget {
               ],
             ),
           ),
+          const SizedBox(height: 16),
+          ScreenUsageCard(
+            isVisible: isVisible,
+            onOpenDetails: () => Navigator.of(context).push<void>(
+              MaterialPageRoute(
+                builder: (_) => const ScreenUsageDetailsScreen(),
+              ),
+            ),
+          ),
           if (snapshot != null && snapshot.hasProgramme) ...[
             const SizedBox(height: 30),
             const HomeSectionLabel('Your programme'),
@@ -76,7 +86,8 @@ class InsightsTab extends StatelessWidget {
             HomeRow(
               icon: Icons.calendar_month_outlined,
               title: 'My 14 days',
-              subtitle: 'You marked ${snapshot.doneCount} of '
+              subtitle:
+                  'You marked ${snapshot.doneCount} of '
                   '${ProgramDay.totalDays} steps as done',
               onTap: onOpenOverview,
             ),

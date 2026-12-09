@@ -251,6 +251,7 @@ class _AppShellState extends State<AppShell> {
             onStartProgramme: _openOnboarding,
           ),
           InsightsTab(
+            isVisible: _tab == 1,
             programme: programme,
             onOpenOverview: _openOverview,
           ),

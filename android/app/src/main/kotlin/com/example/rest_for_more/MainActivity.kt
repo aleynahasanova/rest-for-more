@@ -38,11 +38,25 @@ class MainActivity : FlutterActivity() {
         mutableMapOf<Boolean, Pair<Long, String>>()
 
     private var permissionRequestPending = false
+    private var screenUsage: ScreenUsageChannel? = null
+
+    @Suppress("DEPRECATION", "OVERRIDE_DEPRECATION")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        screenUsage?.onActivityResult(requestCode)
+    }
+
+    override fun cleanUpFlutterEngine(flutterEngine: FlutterEngine) {
+        screenUsage?.dispose()
+        screenUsage = null
+        super.cleanUpFlutterEngine(flutterEngine)
+    }
 
     override fun configureFlutterEngine(
         flutterEngine: FlutterEngine,
     ) {
         super.configureFlutterEngine(flutterEngine)
+        screenUsage = ScreenUsageChannel(this, flutterEngine.dartExecutor.binaryMessenger)
 
         // ----------------------------------
         // Existing focus/timer notifications
